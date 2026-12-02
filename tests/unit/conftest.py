@@ -82,7 +82,9 @@ from ansible_collections.cloudera.services.plugins.module_utils.atlas_glossary i
     AtlasGlossaryCategory,
     AtlasGlossaryClient,
     AtlasGlossaryHeader,
+    AtlasGlossaryTerm,
     AtlasRelatedCategoryHeader,
+    AtlasRelatedTermHeader,
 )
 from ansible_collections.cloudera.services.plugins.module_utils.ranger import (
     RangerPolicy,
@@ -2706,6 +2708,41 @@ def atlas_glossary_category_tree(
     )
 
     return atlas_deletable_glossary, parent, child
+
+
+@pytest.fixture
+def atlas_glossary_term_set(
+    atlas_glossary_client,
+    atlas_deletable_glossary,
+) -> Tuple[AtlasGlossary, AtlasGlossaryCategory, AtlasGlossaryTerm, AtlasGlossaryTerm]:
+    """
+    Fixture to create a function-scoped glossary holding a category "Retail", a term
+    "Account" in that category, and a term "Loan" that lists "Account" as a synonym.
+    Returns (glossary, category, account, loan), as Atlas stored them. Deleting the
+    glossary, which `atlas_deletable_glossary` does, takes all three along.
+    """
+    anchor = AtlasGlossaryHeader(glossary_guid=atlas_deletable_glossary.guid)
+
+    category = atlas_glossary_client.create_category(
+        AtlasGlossaryCategory(name="Retail", anchor=anchor),
+    )
+    account = atlas_glossary_client.create_term(
+        AtlasGlossaryTerm(
+            name="Account",
+            short_description="A bank account",
+            anchor=anchor,
+            categories=[AtlasRelatedCategoryHeader(category_guid=category.guid)],
+        ),
+    )
+    loan = atlas_glossary_client.create_term(
+        AtlasGlossaryTerm(
+            name="Loan",
+            anchor=anchor,
+            synonyms=[AtlasRelatedTermHeader(term_guid=account.guid)],
+        ),
+    )
+
+    return atlas_deletable_glossary, category, account, loan
 
 
 @pytest.fixture

@@ -476,6 +476,7 @@ EXPECTED_TERMS = [
         name="Account",
         guid=TERM_GUID,
         qualified_name="Account@bank_qn",
+        anchor=AtlasGlossaryHeader(glossary_guid=GUID, relation_guid="r1"),
         assigned_entities=[
             AtlasRelatedObjectId(
                 guid="e1",
@@ -901,6 +902,314 @@ def test_unlink_category_parent_quotes_the_path_segment(mocker):
         api_client.delete.call_args.args[0]
         == "/api/atlas/v2/relationship/guid/a%2Fb%20c"
     )
+
+
+SYNONYM_GUID = "8a0d7c3e-5b9f-4d0a-9e41-6c2b7f1a3d55"
+RELATED_GUID = "9b1e8d4f-6ca0-4e1b-8f52-7d3c8a2b4e66"
+
+# Shaped after a real Atlas 2.4 term response: empty sets and null fields are omitted.
+TERM_RESPONSE = {
+    "guid": TERM_GUID,
+    "qualifiedName": "Account@bank_qn",
+    "name": "Account",
+    "shortDescription": "short",
+    "abbreviation": "acct",
+    "usage": "uu",
+    "examples": ["Savings", "Current"],
+    "additionalAttributes": {"someKey": "someValue"},
+    "anchor": {"glossaryGuid": GUID, "relationGuid": "r1", "displayText": "Bank"},
+    "categories": [
+        {
+            "categoryGuid": CATEGORY_GUID,
+            "relationGuid": "r2",
+            "displayText": "Customer",
+            "status": "DRAFT",
+        },
+    ],
+    "synonyms": [
+        {
+            "termGuid": SYNONYM_GUID,
+            "relationGuid": "r3",
+            "displayText": "Ledger",
+            "status": "ACTIVE",
+            "steward": "ann",
+        },
+    ],
+    "seeAlso": [
+        {"termGuid": RELATED_GUID, "relationGuid": "r4", "displayText": "Loan"}
+    ],
+    "isA": [{"termGuid": RELATED_GUID, "relationGuid": "r5", "displayText": "Loan"}],
+    "validValuesFor": [{"termGuid": RELATED_GUID, "relationGuid": "r6"}],
+}
+
+EXPECTED_TERM = AtlasGlossaryTerm(
+    name="Account",
+    guid=TERM_GUID,
+    qualified_name="Account@bank_qn",
+    short_description="short",
+    abbreviation="acct",
+    usage="uu",
+    examples=["Savings", "Current"],
+    additional_attributes={"someKey": "someValue"},
+    anchor=AtlasGlossaryHeader(
+        glossary_guid=GUID, relation_guid="r1", display_text="Bank"
+    ),
+    categories=[
+        AtlasRelatedCategoryHeader(
+            category_guid=CATEGORY_GUID,
+            relation_guid="r2",
+            display_text="Customer",
+        ),
+    ],
+    synonyms=[
+        AtlasRelatedTermHeader(
+            term_guid=SYNONYM_GUID,
+            relation_guid="r3",
+            display_text="Ledger",
+            status="ACTIVE",
+            steward="ann",
+        ),
+    ],
+    see_also=[
+        AtlasRelatedTermHeader(
+            term_guid=RELATED_GUID, relation_guid="r4", display_text="Loan"
+        ),
+    ],
+    is_a=[
+        AtlasRelatedTermHeader(
+            term_guid=RELATED_GUID, relation_guid="r5", display_text="Loan"
+        ),
+    ],
+    valid_values_for=[
+        AtlasRelatedTermHeader(term_guid=RELATED_GUID, relation_guid="r6")
+    ],
+)
+
+
+def test_get_term(mocker):
+    """Test a term response maps onto AtlasGlossaryTerm, relation sets included."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = TERM_RESPONSE
+
+    assert AtlasGlossaryClient(api_client).get_term(TERM_GUID) == EXPECTED_TERM
+
+    api_client.get.assert_called_once_with(
+        f"/api/atlas/v2/glossary/term/{TERM_GUID}",
+        squelch={404: None},
+    )
+
+
+def test_get_term_not_found(mocker):
+    """Test an unknown (or deleted) term guid returns None."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = None
+
+    assert AtlasGlossaryClient(api_client).get_term(TERM_GUID) is None
+
+
+def test_get_term_quotes_the_path_segment(mocker):
+    """Test a guid cannot escape its path segment."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = None
+
+    AtlasGlossaryClient(api_client).get_term("a/b")
+
+    api_client.get.assert_called_once_with(
+        "/api/atlas/v2/glossary/term/a%2Fb",
+        squelch={404: None},
+    )
+
+
+@pytest.mark.parametrize("body", MALFORMED_GLOSSARIES, ids=MALFORMED_IDS)
+def test_get_term_rejects_malformed_responses(mocker, body):
+    """Test an unexpected term body becomes a ServicesError, not a TypeError."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = body
+
+    with pytest.raises(ServicesError, match="unexpected"):
+        AtlasGlossaryClient(api_client).get_term(TERM_GUID)
+
+
+def test_list_term_headers(mocker):
+    """Test the term headers of a glossary map onto AtlasRelatedTermHeader."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = [
+        {"termGuid": TERM_GUID, "displayText": "Account", "qualifiedName": "A@q"},
+        {"termGuid": SYNONYM_GUID, "displayText": "Ledger"},
+    ]
+
+    result = AtlasGlossaryClient(api_client).list_term_headers(GUID)
+
+    assert result == [
+        AtlasRelatedTermHeader(
+            term_guid=TERM_GUID,
+            display_text="Account",
+            qualified_name="A@q",
+        ),
+        AtlasRelatedTermHeader(term_guid=SYNONYM_GUID, display_text="Ledger"),
+    ]
+    api_client.get.assert_called_once_with(
+        f"/api/atlas/v2/glossary/{GUID}/terms/headers",
+        params={"limit": "-1"},
+    )
+
+
+@pytest.mark.parametrize("empty", [[], None], ids=["empty-list", "no-content"])
+def test_list_term_headers_without_terms(mocker, empty):
+    """Test an empty (or contentless) headers listing is an empty list."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = empty
+
+    assert AtlasGlossaryClient(api_client).list_term_headers(GUID) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["not json", {"termGuid": TERM_GUID}, ["oops"], [{"displayText": "x"}]],
+    ids=["string", "dict", "non-dict-item", "item-without-guid"],
+)
+def test_list_term_headers_rejects_malformed_responses(mocker, body):
+    """Test an unexpected headers body becomes a ServicesError, not a TypeError."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = body
+
+    with pytest.raises(ServicesError, match="unexpected"):
+        AtlasGlossaryClient(api_client).list_term_headers(GUID)
+
+
+def test_list_term_headers_quotes_the_path_segment(mocker):
+    """Test a glossary guid cannot escape its path segment."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.get.return_value = []
+
+    AtlasGlossaryClient(api_client).list_term_headers("a/b")
+
+    api_client.get.assert_called_once_with(
+        "/api/atlas/v2/glossary/a%2Fb/terms/headers",
+        params={"limit": "-1"},
+    )
+
+
+def _term_api(mocker, headers, terms):
+    """Build a mocked API: the headers listing, then one full response per guid."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+
+    def get(path, **kwargs):
+        if path.endswith("/terms/headers"):
+            return headers
+        return terms.get(path.rsplit("/", 1)[1])
+
+    api_client.get.side_effect = get
+    return api_client
+
+
+def test_find_terms_by_name_fetches_every_match(mocker):
+    """Test a name matches the current name in the headers."""
+    api_client = _term_api(
+        mocker,
+        headers=[
+            {"termGuid": TERM_GUID, "displayText": "Account"},
+            {"termGuid": SYNONYM_GUID, "displayText": "Ledger"},
+        ],
+        terms={TERM_GUID: TERM_RESPONSE},
+    )
+
+    result = AtlasGlossaryClient(api_client).find_terms(GUID, name="Account")
+
+    assert result == [EXPECTED_TERM]
+
+
+def test_find_terms_without_a_name_lists_everything(mocker):
+    """Test a missing name returns every term of the glossary."""
+    other = dict(TERM_RESPONSE, guid=SYNONYM_GUID, name="Ledger")
+    api_client = _term_api(
+        mocker,
+        headers=[
+            {"termGuid": TERM_GUID, "displayText": "Account"},
+            {"termGuid": SYNONYM_GUID, "displayText": "Ledger"},
+        ],
+        terms={TERM_GUID: TERM_RESPONSE, SYNONYM_GUID: other},
+    )
+
+    result = AtlasGlossaryClient(api_client).find_terms(GUID)
+
+    assert [term.name for term in result] == ["Account", "Ledger"]
+
+
+def test_find_terms_without_a_match(mocker):
+    """Test an unknown name returns an empty list and fetches nothing."""
+    api_client = _term_api(
+        mocker,
+        headers=[{"termGuid": TERM_GUID, "displayText": "Account"}],
+        terms={TERM_GUID: TERM_RESPONSE},
+    )
+
+    assert AtlasGlossaryClient(api_client).find_terms(GUID, name="Nope") == []
+    api_client.get.assert_called_once()
+
+
+def test_find_terms_skips_a_term_deleted_after_the_listing(mocker):
+    """Test a term that vanishes between the headers and the fetch is skipped."""
+    api_client = _term_api(
+        mocker,
+        headers=[
+            {"termGuid": TERM_GUID, "displayText": "Account"},
+            {"termGuid": SYNONYM_GUID, "displayText": "Account"},
+        ],
+        terms={TERM_GUID: TERM_RESPONSE},
+    )
+
+    result = AtlasGlossaryClient(api_client).find_terms(GUID, name="Account")
+
+    assert [term.guid for term in result] == [TERM_GUID]
+
+
+def test_create_term(mocker):
+    """Test a term is created under its glossary with its relations and returned as stored."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.post.return_value = TERM_RESPONSE
+
+    result = AtlasGlossaryClient(api_client).create_term(
+        AtlasGlossaryTerm(
+            name="Account",
+            short_description="short",
+            examples=["Savings"],
+            additional_attributes={"someKey": "someValue"},
+            anchor=AtlasGlossaryHeader(glossary_guid=GUID),
+            categories=[AtlasRelatedCategoryHeader(category_guid=CATEGORY_GUID)],
+            synonyms=[AtlasRelatedTermHeader(term_guid=SYNONYM_GUID)],
+            see_also=[AtlasRelatedTermHeader(term_guid=RELATED_GUID)],
+        ),
+    )
+
+    assert result == EXPECTED_TERM
+    api_client.post.assert_called_once_with(
+        "/api/atlas/v2/glossary/term",
+        data={
+            "name": "Account",
+            "shortDescription": "short",
+            "examples": ["Savings"],
+            "additionalAttributes": {"someKey": "someValue"},
+            "anchor": {"glossaryGuid": GUID},
+            "categories": [{"categoryGuid": CATEGORY_GUID}],
+            "synonyms": [{"termGuid": SYNONYM_GUID}],
+            "seeAlso": [{"termGuid": RELATED_GUID}],
+        },
+    )
+
+
+@pytest.mark.parametrize("body", MALFORMED_GLOSSARIES, ids=MALFORMED_IDS)
+def test_create_term_rejects_malformed_responses(mocker, body):
+    """Test an unexpected create response becomes a ServicesError."""
+    api_client = mocker.create_autospec(ServicesClient, instance=True)
+    api_client.post.return_value = body
+
+    with pytest.raises(ServicesError, match="unexpected"):
+        AtlasGlossaryClient(api_client).create_term(
+            AtlasGlossaryTerm(
+                name="Account", anchor=AtlasGlossaryHeader(glossary_guid=GUID)
+            ),
+        )
 
 
 @pytest.mark.parametrize("name", ["Bank", "Retail banking", "Café", "a_b-c"])

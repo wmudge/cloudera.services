@@ -137,13 +137,39 @@ class AtlasRelatedObjectId:
 
 @dataclass
 class AtlasGlossaryTerm:
-    """Representation of an Apache Atlas glossary term (as far as the glossary needs it)."""
+    """Representation of an Apache Atlas glossary term."""
 
     name: str
 
-    guid: Union[str, None, NULLABLE] = NULLABLE
     qualified_name: Union[str, None, NULLABLE] = NULLABLE
+    short_description: Union[str, None, NULLABLE] = NULLABLE
+    long_description: Union[str, None, NULLABLE] = NULLABLE
+    abbreviation: Union[str, None, NULLABLE] = NULLABLE
+    usage: Union[str, None, NULLABLE] = NULLABLE
+    examples: Union[List[str], None, NULLABLE] = NULLABLE
+    additional_attributes: Union[Dict[str, Any], None, NULLABLE] = NULLABLE
+
+    # Read-only (set by Atlas)
+    guid: Union[str, None, NULLABLE] = NULLABLE
+    anchor: Union[AtlasGlossaryHeader, None, NULLABLE] = NULLABLE
+    categories: Union[List[AtlasRelatedCategoryHeader], None, NULLABLE] = NULLABLE
     assigned_entities: Union[List[AtlasRelatedObjectId], None, NULLABLE] = NULLABLE
+
+    # Term-to-term relations. Synonyms, antonyms and see_also are symmetric; the
+    # others come in inverse pairs that Atlas stores as one relationship.
+    synonyms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    antonyms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    see_also: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    preferred_terms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    preferred_to_terms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    replacement_terms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    replaced_by: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    translation_terms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    translated_terms: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    is_a: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    classifies: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    valid_values: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
+    valid_values_for: Union[List[AtlasRelatedTermHeader], None, NULLABLE] = NULLABLE
 
 
 _RESERVED_NAME_CHARACTERS = frozenset("@.<>")
@@ -184,6 +210,16 @@ def _category_to_payload(category: AtlasGlossaryCategory) -> Dict[str, Any]:
     """Serialise an AtlasGlossaryCategory into the camelCase body of an Atlas category request."""
     return camel_preserving_options(
         to_dict(category),
+        verbatim_keys=(),
+        verbatim_map_keys=(),
+        verbatim_values=GLOSSARY_VERBATIM_VALUES,
+    )
+
+
+def _term_to_payload(term: AtlasGlossaryTerm) -> Dict[str, Any]:
+    """Serialise an AtlasGlossaryTerm into the camelCase body of an Atlas term request."""
+    return camel_preserving_options(
+        to_dict(term),
         verbatim_keys=(),
         verbatim_map_keys=(),
         verbatim_values=GLOSSARY_VERBATIM_VALUES,
@@ -499,6 +535,73 @@ class AtlasGlossaryClient:
             f"{RELATIONSHIP_API}/guid/{quote(relation_guid, safe='')}",
             squelch={404: None},
         )
+
+    def list_term_headers(self, glossary_guid: str) -> List[AtlasRelatedTermHeader]:
+        """List the headers (guid, current name, qualified name) of a glossary's terms."""
+        result = self.api_client.get(
+            f"{GLOSSARY_API}/{quote(glossary_guid, safe='')}/terms/headers",
+            params={"limit": "-1"},
+        )
+
+        if result is None:
+            return []
+
+        if not isinstance(result, list):
+            raise ServicesError(
+                "Atlas returned an unexpected response for the term headers",
+            )
+
+        for item in result:
+            if not isinstance(item, dict) or not isinstance(item.get("termGuid"), str):
+                raise ServicesError(
+                    "Atlas returned an unexpected response for the term headers",
+                )
+
+        return [
+            from_dict(AtlasRelatedTermHeader, snake_preserving_options(item))
+            for item in result
+        ]
+
+    def get_term(self, guid: str) -> Optional[AtlasGlossaryTerm]:
+        """Retrieve a term by guid, or None if the guid is unknown."""
+        result = self.api_client.get(
+            f"{GLOSSARY_API}/term/{quote(guid, safe='')}",
+            squelch={404: None},
+        )
+
+        if result is None:
+            return None
+
+        return _term_from_response(result)
+
+    def find_terms(
+        self,
+        glossary_guid: str,
+        name: Optional[str] = None,
+    ) -> List[AtlasGlossaryTerm]:
+        """
+        Find the terms of a glossary whose name equals the given name.
+
+        Matches on the name field (the headers' display text), never the qualified
+        name, which Atlas leaves stale after a rename. Left as None, every term matches.
+        """
+        terms = []
+        for header in self.list_term_headers(glossary_guid):
+            if name is not None and header.display_text != name:
+                continue
+            term = self.get_term(str(header.term_guid))
+            if term is not None:
+                terms.append(term)
+        return terms
+
+    def create_term(self, term: AtlasGlossaryTerm) -> AtlasGlossaryTerm:
+        """Create a term in the glossary named by its anchor and return it as stored."""
+        result = self.api_client.post(
+            f"{GLOSSARY_API}/term",
+            data=_term_to_payload(term),
+        )
+
+        return _term_from_response(result)
 
     def delete_category(self, guid: str) -> None:
         """

@@ -25,6 +25,7 @@ from ansible_collections.cloudera.services.plugins.module_utils.atlas_glossary i
     AtlasGlossary,
     AtlasGlossaryCategory,
     AtlasGlossaryHeader,
+    AtlasGlossaryTerm,
 )
 from ansible_collections.cloudera.services.plugins.module_utils.common import NULLABLE
 from ansible_collections.cloudera.services.tests.unit import AnsibleFailJson
@@ -483,3 +484,89 @@ def test_delete_category(atlas_glossary_client, atlas_glossary_category_tree):
 def test_delete_category_unknown_guid_is_tolerated(atlas_glossary_client):
     """Test deleting a category that does not exist is not an error."""
     atlas_glossary_client.delete_category(UNKNOWN_GUID)
+
+
+def test_create_term(atlas_glossary_client, atlas_deletable_glossary):
+    """Test a term is created under its glossary and returned as Atlas stored it."""
+    term = atlas_glossary_client.create_term(
+        AtlasGlossaryTerm(
+            name="Account",
+            short_description="short",
+            anchor=AtlasGlossaryHeader(glossary_guid=atlas_deletable_glossary.guid),
+        ),
+    )
+
+    assert isinstance(term, AtlasGlossaryTerm)
+    assert term.guid
+    assert term.name == "Account"
+    assert term.short_description == "short"
+    assert term.anchor.glossary_guid == atlas_deletable_glossary.guid
+
+
+def test_create_term_with_a_category_and_a_synonym(
+    atlas_glossary_client,
+    atlas_glossary_term_set,
+):
+    """Test the category and the synonym are reported on the term, and mirrored."""
+    _, category, account, loan = atlas_glossary_term_set
+
+    assert [c.category_guid for c in account.categories] == [category.guid]
+    assert [t.term_guid for t in loan.synonyms] == [account.guid]
+
+    mirrored = atlas_glossary_client.get_term(str(account.guid))
+    assert [t.term_guid for t in mirrored.synonyms] == [loan.guid]
+
+
+def test_get_term(atlas_glossary_client, atlas_glossary_term_set):
+    """Test a term is read back by guid."""
+    glossary, _, account, _ = atlas_glossary_term_set
+
+    term = atlas_glossary_client.get_term(str(account.guid))
+
+    assert term.name == "Account"
+    assert term.anchor.glossary_guid == glossary.guid
+
+
+def test_get_term_unknown_guid(atlas_glossary_client):
+    """Test an unknown term guid returns None."""
+    assert atlas_glossary_client.get_term(UNKNOWN_GUID) is None
+
+
+def test_list_term_headers(atlas_glossary_client, atlas_glossary_term_set):
+    """Test the headers carry each term's guid and current name."""
+    glossary, _, account, loan = atlas_glossary_term_set
+
+    headers = {
+        h.term_guid: h.display_text
+        for h in atlas_glossary_client.list_term_headers(str(glossary.guid))
+    }
+
+    assert headers == {account.guid: "Account", loan.guid: "Loan"}
+
+
+def test_find_terms_by_name(atlas_glossary_client, atlas_glossary_term_set):
+    """Test a name finds the one term, in full."""
+    glossary, _, account, _ = atlas_glossary_term_set
+
+    found = atlas_glossary_client.find_terms(str(glossary.guid), name="Account")
+
+    assert [t.guid for t in found] == [account.guid]
+
+
+def test_find_terms_without_a_name_lists_everything(
+    atlas_glossary_client,
+    atlas_glossary_term_set,
+):
+    """Test a missing name returns every term of the glossary."""
+    glossary, _, _, _ = atlas_glossary_term_set
+
+    found = atlas_glossary_client.find_terms(str(glossary.guid))
+
+    assert sorted(t.name for t in found) == ["Account", "Loan"]
+
+
+def test_find_terms_without_a_match(atlas_glossary_client, atlas_glossary_term_set):
+    """Test an unknown name returns no terms."""
+    glossary, _, _, _ = atlas_glossary_term_set
+
+    assert atlas_glossary_client.find_terms(str(glossary.guid), name="Nope") == []
