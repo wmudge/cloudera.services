@@ -77,6 +77,7 @@ action_groups:
     - atlas_glossary_category
     - atlas_glossary_category_info
     - atlas_glossary_info
+    - atlas_glossary_term_info
     - atlas_relationship_def
     - atlas_struct_def
     - atlas_typedef_info
