@@ -23,6 +23,7 @@
   * Create, update, delete, and look up glossaries, with the terms and categories they contain
   * Look up glossary categories, with their parent, children, and terms
   * Create, update, move, and delete glossary categories
+  * Look up glossary terms, with their categories, related terms, and assigned entities
 
 and more!
 
